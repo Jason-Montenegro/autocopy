@@ -1,0 +1,183 @@
+# Copyright (C) 2026 Jason Montenegro <jasonmontenegro49@gmail.com>
+#!/usr/bin/env bash
+# Option flags
+OPT_CONFIG="-c"                # Configure base parameters
+OPT_CONFIG_LONG="--config"     # Same as above
+OPT_OVERRIDE="-o"              # Override first commented lines if any and
+                               # place copy
+OPT_OVERRIDE_LONG="--override" # Same as above
+OPT_HELP="-h"                  # Output usage guide
+OPT_HELP_LONG="--help"         # Same as above
+
+# Defaults
+CONFIG_FILE="${HOME}/.configurerc"
+OVERRIDE=false
+
+# ANSI Codes
+ESC="\x1b["
+BOLD="${ESC}1m"
+RESET="${ESC}0m"
+UNDERLINE="${ESC}4m"
+RED="${ESC}91m"
+
+USAGE_GUIDE="[Usage]: ${BOLD}autocopy${END} \
+[${BOLD}-c${RESET} ${UNDERLINE}year name lastName email format${RESET}] \
+[${BOLD}-o${RESET}] [${BOLD}-h${RESET}] \
+[${UNDERLINE}filename${END} ${UNDERLINE}...${RESET}]\
+\n\
+Options:\n\
+  ${BOLD}-c, --config${RESET}    set config (year full_name email format)\n\
+  ${BOLD}-o, --override${RESET}  strip existing header before inserting\n\
+  ${BOLD}-h, --help${RESET}      show this message\n\
+\n\
+Formats available:\n\
+  ${BOLD}default${RESET} : // Copyright (C) %YEAR% %NAME% <%EMAIL%>\n\n\
+  ${BOLD}mit${RESET}     : // Copyright (C) %YEAR% %NAME%. All rights reserved.\n\
+            // Licensed under the MIT license."
+
+USAGE_CONFIG="[Usage]: ${BOLD}autocopy${END} \
+-c year name last_name email format"
+
+USAGE_FILE_HANDLING="[Usage]: ${BOLD}autocopy${END} \
+filename ..."
+
+main() {
+  if [ ! -e "$CONFIG_FILE" ]; then
+    build_config_file
+  fi
+  if [ $# -eq 0 ]; then
+    handle_help
+    exit 1
+  fi
+  parse_args $@
+}
+
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      "$OPT_CONFIG"|"$OPT_CONFIG_LONG")
+        handle_config $2 $3 $4 $5 $6 # Passing <year> <name> <email> <format>
+        shift 6 # Consuming the '-c/--config' too
+        ;;
+      "$OPT_OVERRIDE"|"$OPT_OVERRIDE_LONG")
+        OVERRIDE=true
+        shift
+        ;;
+      "$OPT_HELP"|"$OPT_HELP_LONG")
+        handle_help 
+        exit 0
+        ;;
+      *)
+        handle_file $1
+        shift
+        ;;
+    esac
+  done
+}
+
+handle_help() {
+  echo "$USAGE_GUIDE"
+}
+
+handle_config() {
+  local year="$1"
+  local name="$2"
+  local last_name="$3"
+  local email="$4"
+  local fmt="$5"
+
+  if [ -z "$year" ] || [ -z "$name" ] || [ -z "$last_name" ]  || \
+    [ -z "$email" ] || [ -z "$fmt" ]; then
+    print_config_usage
+    exit 1
+  fi
+
+  sed -i '' \
+    -e "s/^year=.*/year=${year}/" \
+    -e "s/^name=.*/name=${name} ${last_name}/" \
+    -e "s/^email=.*/email=${email}/" \
+    -e "s/^selected_format=.*/selected_format=${fmt}/" \
+    "$CONFIG_FILE"
+}
+
+build_config_file() {
+  printf "${BOLD}Creating config at: ${CONFIG_FILE}${RESET}\n"
+  cat <<EOF > "$CONFIG_FILE"
+name=
+year=
+email=
+selected_format=
+
+[default]
+// Copyright (C) %YEAR% %NAME% <%EMAIL%>
+
+[mit]
+// Copyright (c) %YEAR% %NAME%. All rights reserved.
+// Licensed under the MIT License.
+EOF
+
+}
+
+print_config_usage() {
+  printf "${RED}[ERROR]: insufficient arguments for configuration\
+          ${RESET}\n"
+  printf "$USAGE_CONFIG\n"
+}
+
+handle_file() {
+  local filename="$1"
+
+  if [ ! -e "${filename}" ]; then
+    print_file_handling_usage $1
+    return 1
+  fi
+
+  # Build format line
+  local result=$(build_copy_line $filename)
+  strip_header $filename
+  echo "$result" | cat - "$filename" > .tmp && mv .tmp "$filename"
+}
+
+build_copy_line() {
+  local full_name="$(get_config_value "name")"
+  local year="$(get_config_value "year")"
+  local email="$(get_config_value "email")"
+  local fmt="$(get_config_value "selected_format")"
+  local full_format="$(get_config_format $fmt)"
+
+  full_format=$(echo "$full_format" | sed \
+    -e "s/%YEAR%/${year}/g" \
+    -e "s/%NAME%/${full_name}/g" \
+    -e "s/%EMAIL%/${email}/g")
+
+  echo "$full_format"
+}
+
+get_config_value() {
+  local key="$1"
+  grep "^${key}=" $CONFIG_FILE | sed "s/^${key}=//"
+}
+
+get_config_format() {
+  local fmt="$1"
+  sed -n "/^\[${fmt}\]/,/^\[/{ /^\[/d; p; }" "$CONFIG_FILE"
+}
+
+strip_header() {
+  local filename="$1"
+  local first_line=$(head -1 "$filename")
+
+  if echo "$first_line" | grep -q "^\/\*"; then
+    sed -i '' '/^\/\*/,/\*\//d' "$filename"
+  elif echo "$first_line" | grep -q "^\/\/"; then
+    sed -i '' '/^\/\//d' "$filename"
+  fi
+}
+
+print_file_handling_usage() {
+  printf "${RED}[ERRROR]: provided file \"${1}\" does not exist ${RESET}\n"
+  printf "$USAGE_FILE_HANDLING\n"
+}
+
+main "$@"
+
